@@ -199,6 +199,12 @@ pub enum Command {
     Reset,
     /// `terminal.clear`: the screen and scrollback cleared, the current line kept.
     Clear,
+    /// Exports the newest `max_lines` lines of the scrollback and the screen of this block's terminal on `reply`
+    /// (see `terminal::export_scrollback`). Local only: the pane's worker answers, nothing goes to the server.
+    ExportScrollback {
+        max_lines: usize,
+        reply: std::sync::mpsc::Sender<crate::terminal::Export>,
+    },
 }
 
 impl Command {
@@ -1242,6 +1248,10 @@ enum DataCommand {
     CursorStyle(crate::terminal::CursorShape),
     Selection(crate::terminal::selection::Input),
     CopyMode(crate::terminal::copy_mode::CopyModeInput),
+    ExportScrollback {
+        max_lines: usize,
+        reply: std::sync::mpsc::Sender<crate::terminal::Export>,
+    },
     Visible(bool),
     Scroll(isize),
     Search(String),
@@ -3425,6 +3435,10 @@ fn forward_search(workers: &HashMap<String, PaneWorker>, block: &str, command: &
         Command::PromptStep(older) => DataCommand::PromptStep(*older),
         Command::CursorStyle(shape) => DataCommand::CursorStyle(*shape),
         Command::CopyMode(input) => DataCommand::CopyMode(*input),
+        Command::ExportScrollback { max_lines, reply } => DataCommand::ExportScrollback {
+            max_lines: *max_lines,
+            reply: reply.clone(),
+        },
         _ => return false,
     };
     if let Some(worker) = workers.get(block) {
@@ -4487,6 +4501,17 @@ async fn run_data(
                             }
                             dirty = true;
                         },
+                        // The copy is taken from the terminal as it is now; a failed export drops `reply`, so the asker sees it.
+                        Ok(DataCommand::ExportScrollback { max_lines, reply }) => {
+                            if let Some(terminal) = stream.terminal.as_ref() {
+                                match crate::terminal::export_scrollback(terminal, max_lines) {
+                                    Ok(export) => {
+                                        let _ = reply.send(export);
+                                    }
+                                    Err(error) => log::warn!("scrollback export failed: {error:#}"),
+                                }
+                            }
+                        }
                         // A search that fails is dropped with a notice; the terminal's stream is not its to end.
                         Ok(DataCommand::Search(needle)) => {
                             prompt_anchor = false;

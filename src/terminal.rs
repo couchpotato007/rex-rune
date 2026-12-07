@@ -585,9 +585,121 @@ fn hyperlink(terminal: &Terminal, at: (u16, u16), uri: &mut Vec<u8>) -> Result<b
     Ok(len > 0)
 }
 
+/// The scrollback and the screen of a terminal, for a client's copy buffer (`Command::ExportScrollback`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Export {
+    /// Oldest line first: at most `max_lines` lines, the newest are kept.
+    pub lines: Vec<Vec<Cell>>,
+    /// The cursor as `(row, col)` into `lines`; `None` when it lies above the exported lines.
+    pub cursor: Option<(usize, u16)>,
+}
+
+/// Exports the newest `max_lines` lines of the scrollback and the screen of `terminal`. Colors are resolved as in
+/// [`Renderer::frame`]. Hyperlinks are not exported.
+pub fn export_scrollback(terminal: &Terminal, max_lines: usize) -> Result<Export> {
+    use ghostty_vt::screen::CellWide;
+    use ghostty_vt::style::StyleColor;
+
+    let history = terminal.scrollback_rows()?;
+    let rows = usize::from(terminal.rows()?);
+    let cols = terminal.cols()?;
+    let total = history + rows;
+    let first = total.saturating_sub(max_lines);
+    let palette = terminal.color_palette()?;
+    let default_fg = terminal.fg_color()?.map(rgb).unwrap_or(0xffffff);
+    let default_bg = terminal.bg_color()?.map(rgb).unwrap_or(0x000000);
+    let resolve = |color: StyleColor, default: u32| match color {
+        StyleColor::None => default,
+        StyleColor::Palette(index) => rgb(palette.0[index.0 as usize]),
+        StyleColor::Rgb(color) => rgb(color),
+    };
+
+    let mut lines = Vec::with_capacity(total - first);
+    for y in first..total {
+        let mut line = Vec::with_capacity(usize::from(cols));
+        for x in 0..cols {
+            let point = if y < history {
+                Point::History(PointCoordinate { x, y: y as u32 })
+            } else {
+                Point::Active(PointCoordinate {
+                    x,
+                    y: (y - history) as u32,
+                })
+            };
+            let grid = terminal.grid_ref(point)?;
+            let cell = grid.cell()?;
+            let style = grid.style()?;
+            let wide = cell.wide()?;
+            let text = if cell.has_text()? {
+                let mut buf = ['\0'; 16];
+                match grid.graphemes(&mut buf) {
+                    Ok(len) => buf[..len].iter().collect(),
+                    Err(_) => "\u{FFFD}".to_owned(),
+                }
+            } else {
+                String::new()
+            };
+            let mut fg = resolve(style.fg_color, default_fg);
+            let mut bg = resolve(style.bg_color, default_bg);
+            if style.inverse {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            line.push(Cell {
+                text,
+                spacer_tail: wide == CellWide::SpacerTail,
+                explicit_bg: style.bg_color != StyleColor::None,
+                fg,
+                bg,
+                underline_color: (style.underline_color != StyleColor::None)
+                    .then(|| resolve(style.underline_color, default_fg)),
+                style,
+                link: None,
+            });
+        }
+        lines.push(line);
+    }
+
+    let cursor_x = terminal.cursor_x()?;
+    let cursor_row = history + usize::from(terminal.cursor_y()?);
+    let cursor = cursor_row
+        .checked_sub(first)
+        .map(|row| (row, cursor_x));
+    Ok(Export { lines, cursor })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrollback_export_keeps_the_newest_lines() {
+        let mut terminal = Terminal::new(ghostty_vt::TerminalOptions {
+            cols: 12,
+            rows: 3,
+            max_scrollback: 1 << 16,
+        })
+        .unwrap();
+        terminal.vt_write(b"l0\r\nl1\r\nl2\r\nl3\r\nl4\r\nl5");
+        let text = |export: &Export| -> Vec<String> {
+            export
+                .lines
+                .iter()
+                .map(|line| line.iter().map(|cell| cell.text.as_str()).collect())
+                .collect()
+        };
+
+        let all = export_scrollback(&terminal, 100).unwrap();
+        assert_eq!(text(&all), ["l0", "l1", "l2", "l3", "l4", "l5"]);
+        assert_eq!(all.cursor, Some((5, 2)));
+
+        let four = export_scrollback(&terminal, 4).unwrap();
+        assert_eq!(text(&four), ["l2", "l3", "l4", "l5"]);
+        assert_eq!(four.cursor, Some((3, 2)));
+
+        let two = export_scrollback(&terminal, 2).unwrap();
+        assert_eq!(text(&two), ["l4", "l5"]);
+        assert_eq!(two.cursor, Some((1, 2)));
+    }
 
     #[test]
     fn wheel_modes_follow_screen_and_dec_mode_changes_without_local_echo() {
