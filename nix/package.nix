@@ -55,7 +55,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "rex-rune";
-  version = "0.16.4";
+  version = "0.16.5";
   src = lib.cleanSourceWith {
     src = lib.cleanSource ../.;
     # Keep local build trees out of `path:` builds.
@@ -73,7 +73,7 @@ rustPlatform.buildRustPackage {
     lockFile = ../Cargo.lock;
     outputHashes = {
       # All Rune git packages, including the registry patches, share this checkout.
-      "rune-kit-0.0.1" = "sha256-hllRPga4gqr+zph6Ooj69pgdcX3Jx56UhYNwTtvfeUs=";
+      "rune-kit-0.0.1" = "sha256-FGYAzju/9Zt4xikVMuF2jDLZ4Ef+3wIHs4ssZSYsxvY=";
     };
   };
   nativeBuildInputs = [
