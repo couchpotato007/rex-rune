@@ -594,6 +594,12 @@ pub struct Export {
     pub cursor: Option<(usize, u16)>,
 }
 
+/// The number of lines of the scrollback and the screen of `terminal` (the rows of `export_scrollback` before its
+/// `max_lines` cut). Cheap: no cell is read.
+pub fn scrollback_line_count(terminal: &Terminal) -> Result<usize> {
+    Ok(terminal.scrollback_rows()? + usize::from(terminal.rows()?))
+}
+
 /// Exports the newest `max_lines` lines of the scrollback and the screen of `terminal`. Colors are resolved as in
 /// [`Renderer::frame`]. Hyperlinks are not exported.
 pub fn export_scrollback(terminal: &Terminal, max_lines: usize) -> Result<Export> {
@@ -695,6 +701,8 @@ mod tests {
         let four = export_scrollback(&terminal, 4).unwrap();
         assert_eq!(text(&four), ["l2", "l3", "l4", "l5"]);
         assert_eq!(four.cursor, Some((3, 2)));
+
+        assert_eq!(scrollback_line_count(&terminal).unwrap(), 6);
 
         let two = export_scrollback(&terminal, 2).unwrap();
         assert_eq!(text(&two), ["l4", "l5"]);

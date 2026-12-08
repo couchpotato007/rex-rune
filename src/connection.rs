@@ -205,6 +205,11 @@ pub enum Command {
         max_lines: usize,
         reply: std::sync::mpsc::Sender<crate::terminal::Export>,
     },
+    /// Counts the lines of the scrollback and the screen of this block's terminal on `reply` (see
+    /// `terminal::scrollback_line_count`). Local only: the pane's worker answers, nothing goes to the server.
+    ScrollbackRows {
+        reply: std::sync::mpsc::Sender<usize>,
+    },
 }
 
 impl Command {
@@ -1251,6 +1256,9 @@ enum DataCommand {
     ExportScrollback {
         max_lines: usize,
         reply: std::sync::mpsc::Sender<crate::terminal::Export>,
+    },
+    ScrollbackRows {
+        reply: std::sync::mpsc::Sender<usize>,
     },
     Visible(bool),
     Scroll(isize),
@@ -3439,6 +3447,7 @@ fn forward_search(workers: &HashMap<String, PaneWorker>, block: &str, command: &
             max_lines: *max_lines,
             reply: reply.clone(),
         },
+        Command::ScrollbackRows { reply } => DataCommand::ScrollbackRows { reply: reply.clone() },
         _ => return false,
     };
     if let Some(worker) = workers.get(block) {
@@ -4148,6 +4157,10 @@ async fn handle_command(
                         .send(DataCommand::ExportScrollback { max_lines, reply });
                     return Ok(CommandEffect::None);
                 }
+                Command::ScrollbackRows { reply } => {
+                    let _ = worker.commands.send(DataCommand::ScrollbackRows { reply });
+                    return Ok(CommandEffect::None);
+                }
                 Command::Resize(cols, rows, w, h) => {
                     worker.size = Some((cols, rows, w, h));
                     resize(control, &session, &block, cols, rows, w, h).await?;
@@ -4516,6 +4529,17 @@ async fn run_data(
                                         let _ = reply.send(export);
                                     }
                                     Err(error) => log::warn!("scrollback export failed: {error:#}"),
+                                }
+                            }
+                        }
+                        // The line count of the terminal now; a failed count drops `reply`, so the asker sees it.
+                        Ok(DataCommand::ScrollbackRows { reply }) => {
+                            if let Some(terminal) = stream.terminal.as_ref() {
+                                match crate::terminal::scrollback_line_count(terminal) {
+                                    Ok(count) => {
+                                        let _ = reply.send(count);
+                                    }
+                                    Err(error) => log::warn!("scrollback count failed: {error:#}"),
                                 }
                             }
                         }
