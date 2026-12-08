@@ -4141,6 +4141,13 @@ async fn handle_command(
                     let _ = worker.commands.send(DataCommand::CopyMode(input));
                     return Ok(CommandEffect::None);
                 }
+                // Local to the pane's terminal, like copy mode: never an input for the server.
+                Command::ExportScrollback { max_lines, reply } => {
+                    let _ = worker
+                        .commands
+                        .send(DataCommand::ExportScrollback { max_lines, reply });
+                    return Ok(CommandEffect::None);
+                }
                 Command::Resize(cols, rows, w, h) => {
                     worker.size = Some((cols, rows, w, h));
                     resize(control, &session, &block, cols, rows, w, h).await?;
